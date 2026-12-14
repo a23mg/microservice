@@ -1,0 +1,37 @@
+﻿E2E against http://localhost:8080
+
+Level 3 · Gateway routing
+  PASS  GET /health -> 200, all services UP
+  PASS  GET /api/products (public) -> 200
+  PASS  response has X-Request-Id
+  PASS  unknown route -> 404
+  PASS  /internal is not reachable through the gateway
+
+Level 4 · Auth & access control
+  PASS  GET /api/cart without token -> 401
+  PASS  wrong login -> 401
+  PASS  alice logs in and gets a token
+  PASS  user creates product -> 403
+  PASS  admin creates product -> 201
+  PASS  validation: negative price -> 400
+  PASS  X-User-Id cannot be forged (gateway uses the JWT)
+
+Level 2 · Cart
+  PASS  add item to cart -> 201
+  PASS  add more than stock -> 409
+  PASS  non-existent product -> 404
+  PASS  cart has name/price from Product Service, total = 200
+
+Level 5 · Saga & idempotency
+  PASS  payment fails -> 402, order FAILED
+  PASS  compensation restores stock (stock = 3)
+  PASS  order succeeds -> 201 CONFIRMED
+  PASS  stock drops to 1
+  PASS  cart is cleared after ordering
+  PASS  repeated Idempotency-Key -> same order (200)
+  PASS  bob cannot see the order of alice -> 404
+  PASS  stock runs out meanwhile -> 409 INSUFFICIENT_STOCK
+  PASS  cancel order -> CANCELLED
+  PASS  cancel releases stock (1 + 2 = 3)
+
+Result: 26 passed, 0 failed

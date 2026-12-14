@@ -1,0 +1,52 @@
+=== Experiment 1: Product Service stopped ===
+POST /api/cart/items -> 201 (18 ms) {"productId":2,"qty":2}
+cart health before: {"service":"cart-service","status":"UP","db":"UP","productCircuit":"CLOSED"}
+GET /health -> 503 (1509 ms) {"gateway":"UP","status":"DEGRADED","services":{"product":{"status":"DOWN","latencyMs":1501},"cart":{"status":"UP","latencyMs":2},"order":{"status":"UP","latencyMs":2}}}
+GET /api/cart -> 200 (6310 ms) {"userId":"u1","items":[{"productId":2,"qty":2,"available":null}],"total":0,"degraded":true}
+POST /api/orders -> 503 (6314 ms) {"error":"UPSTREAM_UNAVAILABLE","upstream":"cart-service"}
+
+=== Experiment 2: circuit breaker ===
+GET /api/cart #1 -> 200 (6315 ms) {"userId":"u1","items":[{"productId":2,"qty":2,"available":null}],"total":0,"degraded":true}
+GET /api/cart #2 -> 200 (10 ms) {"userId":"u1","items":[{"productId":2,"qty":2,"available":null}],"total":0,"degraded":true}
+GET /api/cart #3 -> 200 (5 ms) {"userId":"u1","items":[{"productId":2,"qty":2,"available":null}],"total":0,"degraded":true}
+cart health: {"service":"cart-service","status":"UP","db":"UP","productCircuit":"OPEN"}
+GET /api/cart with circuit open -> 200 (6 ms) {"userId":"u1","items":[{"productId":2,"qty":2,"available":null}],"total":0,"degraded":true}
+
+=== Experiment 3: recovery ===
+GET /api/cart -> 200 (12 ms) {"userId":"u1","items":[{"productId":2,"qty":2,"name":"Wireless Mouse","price":690,"subtotal":1380,"available":true}],"total":1380,"degraded":false}
+cart health: {"service":"cart-service","status":"UP","db":"UP","productCircuit":"CLOSED"}
+
+=== Experiment 4: payment failure restores stock ===
+stock of product 2 before: 50
+POST /api/orders -> 402 (39 ms) {"id":4,"user_id":"u1","status":"FAILED","total":1380,"idempotency_key":null,"failure_reason":"PAYMENT_DECLINED","created_at":"2026-12-14T02:51:45.000Z","updated_at":"2026-12-14T02:51:45.000Z","items":[{"productId":2,"name":"Wireless Mouse","unitPrice":690,"qty":2}],"error":"PAYMENT_DECLINED"}
+stock of product 2 after: 50
+
+=== Experiment 5: same Idempotency-Key twice ===
+POST /api/orders -> 201 (27 ms) {"id":5,"user_id":"u1","status":"CONFIRMED","total":1380,"idempotency_key":"exp-1797216705354","failure_reason":null,"created_at":"2026-12-14T02:51:45.000Z","updated_at":"2026-12-14T02:51:45.000Z","items":[{"productId":2,"name":"Wireless Mouse","unitPrice":690,"qty":2}]}
+POST /api/orders -> 200 (5 ms) Idempotent-Replayed: true {"id":5,"user_id":"u1","status":"CONFIRMED","total":1380,"idempotency_key":"exp-1797216705354","failure_reason":null,"created_at":"2026-12-14T02:51:45.000Z","updated_at":"2026-12-14T02:51:45.000Z","items":[{"productId":2,"name":"Wireless Mouse","unitPrice":690,"qty":2}]}
+same id: true (5, 5); stock now 48
+
+=== Request ID in every service (X-Request-Id: trace-demo-1) ===
+cart-service-1  | {"time":"2026-12-14T02:51:45.358Z","service":"cart-service","reqId":"trace-demo-1","method":"GET","path":"/cart","status":200}
+cart-service-1  | {"time":"2026-12-14T02:51:45.378Z","service":"cart-service","reqId":"trace-demo-1","method":"DELETE","path":"/cart","status":204}
+order-service-1  | {"time":"2026-12-14T02:51:45.379Z","service":"order-service","reqId":"trace-demo-1","method":"POST","path":"/orders","status":201}
+product-service-1  | {"time":"2026-12-14T02:51:45.358Z","service":"product-service","reqId":"trace-demo-1","method":"GET","path":"/products/2","status":200}
+product-service-1  | {"time":"2026-12-14T02:51:45.370Z","service":"product-service","reqId":"trace-demo-1","method":"POST","path":"/internal/stock/reserve","status":201}
+gateway-1          | {"time":"2026-12-14T02:51:45.380Z","reqId":"trace-demo-1","method":"POST","path":"/api/orders","status":201,"ms":26,"user":"u1","upstream":"order"}
+
+=== Step 4.4 access control ===
+no token: GET /api/products -> 200 (32 ms) {"data":[{"id":1,"name":"Mechanical Keyboard","description":"Hot-swap, TH layout","price":2490,"stock":20,"created_at":"2026-12-14T02:50:45.000Z","updated_at":"2026-12-14T02:50:45.000Z"}],"limit":1,"offset":0}
+no token: GET /api/cart -> 401 (2 ms) {"error":"UNAUTHORIZED","message":"Missing Bearer token"}
+alice: POST /api/products -> 403 (4 ms) {"error":"FORBIDDEN"}
+admin: POST /api/products -> 201 (14 ms) {"id":7,"name":"X","description":null,"price":1,"stock":0,"created_at":"2026-12-14T02:51:54.000Z","updated_at":"2026-12-14T02:51:54.000Z"}
+alice + X-User-Id: u2: GET /api/cart -> 200 (5 ms) {"userId":"u1","items":[],"total":0,"degraded":false}
+11 wrong logins: 401 401 401 401 401 401 401 401 401 401 429
+expired token (JWT_EXPIRES_IN=10s): GET /api/cart -> 401 (8 ms) {"error":"UNAUTHORIZED","message":"Token expired"}
+
+=== Checkpoint 3: gateway safety ===
+path traversal: {"error":"UNAUTHORIZED","message":"Missing Bearer token"}
+Cart Service stopped: GET /api/cart -> 503 (5029 ms) {"error":"SERVICE_UNAVAILABLE","service":"cart"}
+
+=== Checkpoint 1: health while MySQL is stopped ===
+503 {"service":"product-service","status":"DOWN","db":"DOWN"}
+after restart: GET /health -> 200 (16 ms) {"gateway":"UP","status":"UP","services":{"product":{"status":"UP","latencyMs":9},"cart":{"status":"UP","latencyMs":6},"order":{"status":"UP","latencyMs":7}}}
